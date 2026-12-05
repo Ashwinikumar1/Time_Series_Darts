@@ -26,46 +26,18 @@ Target series: `req_ThunB2B_AA`, `req_ThunB2B_PP`, `req_ThunB2B_Sorter`, `req_Th
 
 ## 🏗️ Architecture
 
-```mermaid
-flowchart LR
-    subgraph Data
-        A["Weekly master CSV<br/>(_Final_master_df_..._v9_with_Bolzano.csv)"]
-        B["Sales-joined CSV<br/>(+ SO_QTY_* covariates)"]
-    end
+> **Reference deployment, not deployed.** This project runs locally (Jupyter notebooks + a Streamlit app). The diagram shows how the same pipeline would run on Google Cloud.
 
-    subgraph Prep["Preprocessing (pandas + Darts)"]
-        C["load_dataframe()<br/>Date index, W-MON freq"]
-        D["TimeSeries.from_dataframe()"]
-        E["GaussianProcessFilter<br/>(ExpSineSquared + RBF kernel)"]
-        F["Scaler"]
-        G["split_before('2021-01-04')<br/>train / validation"]
-    end
+![Google Cloud Architecture](docs/architecture/gcp_architecture.png)
 
-    subgraph Models["Darts models"]
-        H["Statistical<br/>Prophet, AutoARIMA, Theta,<br/>ExponentialSmoothing, FFT"]
-        I["Deep learning<br/>N-BEATS, TCN, RNN/BlockRNN,<br/>Transformer, TFT"]
-        J["Regression<br/>LinearRegression, RandomForest"]
-    end
+- **Cloud Storage + BigQuery**: the weekly master CSVs and `SO_QTY_*` covariate files land in Cloud Storage and are loaded into BigQuery. BigQuery also stores the benchmark forecast, model forecasts and MAE results.
+- **Vertex AI Workbench**: the place to run the existing Darts notebooks (model benchmarking, GP filtering, covariate trials).
+- **Vertex AI Pipelines + Cloud Scheduler**: the notebook steps (load → filter → split → train → evaluate) packaged as a pipeline and retrained weekly to match the `W-MON` data frequency.
+- **Vertex AI Experiments / Model Registry**: tracks sweep runs and MAE vs. benchmark (a managed alternative to the W&B sweeps used here) and versions the best model per series.
+- **Cloud Run**: hosts the Streamlit app (`Codes/main.py`) behind IAP. Cloud Build and Artifact Registry build and ship the container.
+- **Secret Manager, IAM, Cloud Logging/Monitoring**: hold the W&B API key, give each component its own least-privilege service account, and provide logs and alerts.
 
-    subgraph Eval["Evaluation & tracking"]
-        K["MAE / MAPE vs<br/>benchmark forecast"]
-        L["Weights & Biases<br/>runs + grid sweeps"]
-        M["Outputs/<br/>plots, valid_data.csv, summaries"]
-    end
-
-    N["Streamlit app<br/>(Codes/main.py)"]
-
-    A --> C
-    B --> C
-    C --> D --> E --> F --> G
-    G --> H & I & J
-    H & I & J --> K
-    K --> L
-    K --> M
-    A --> N
-    N -->|"pick series, baseline, model"| H
-    N --> I
-```
+Diagram source: [`docs/architecture/gcp_architecture.py`](docs/architecture/gcp_architecture.py) (built with the `diagrams` library).
 
 ### Experiment loop (hyperparameter tuning)
 
@@ -92,6 +64,17 @@ sequenceDiagram
 - **Hyperparameter sweeps** with Weights & Biases (Prophet and Exponential Smoothing grids).
 - **Covariate experiments**: sales-order quantities (`SO_QTY_*`) used as past and future covariates for N-BEATS, TCN, BlockRNN, Transformer, LinearRegression and RandomForest.
 - **Interactive Streamlit app**: upload a CSV, pick a target series, a baseline column and a model, then train/test and see the MAE.
+
+## 🧭 What I built — step by step
+
+1. **Loaded the data**: read the weekly master CSV, set a `Date` index with `W-MON` frequency, and turned each column into a Darts `TimeSeries`.
+2. **Split train/validation** at `2021-01-04` and lined each series up with its existing benchmark forecast.
+3. **Smoothed the noise** with a `GaussianProcessFilter` (ExpSineSquared + RBF kernel), then scaled the series.
+4. **Benchmarked many models** (Prophet, AutoARIMA, Theta, ExponentialSmoothing, FFT, N-BEATS, TCN, RNN, Transformer) on raw and filtered data, scoring each by MAE against the benchmark.
+5. **Tuned the best models** with Weights & Biases grid sweeps (Prophet for Sorter, ExponentialSmoothing for B2C).
+6. **Tested covariates**: used sales-order quantities (`SO_QTY_*`) as past/future covariates for N-BEATS, TCN, BlockRNN, Transformer and regression models.
+7. **Saved outputs** (plots, `valid_data.csv`, summary CSVs) under `Outputs/` and `Codes/`.
+8. **Built a Streamlit app** (`Codes/main.py`) to upload a CSV, pick a series, baseline and model, then see the forecast and MAE.
 
 ## 🧰 Tech Stack
 
@@ -242,6 +225,26 @@ N-BEATS gained the most from past covariates. Plots are in [`Outputs/Past_Covari
 | req_ThunB2B_SortSM_10more_yes | 37.8 | 33,307.3 |
 
 For most sub-series, the MAPE is about the same as for the aggregate Sorter series.
+
+## 🔐 Security
+
+- **Secrets**: the W&B API key should come from `wandb login` / an environment variable locally and from **Secret Manager** on Google Cloud. Never hard-code it in notebooks. No secrets are committed to this repo.
+- **IAM least privilege**: separate service accounts for the pipeline (BigQuery Data Editor on the forecast dataset, Storage Object Viewer on the input bucket) and for Cloud Run (BigQuery Data Viewer only).
+- **Data handling**: the inputs are aggregated weekly volumes with no personal data. Keep raw business data in a private bucket/dataset. Clear notebook outputs or use sample data before sharing, because this repo commits notebook outputs and CSVs.
+- **Input validation**: the Streamlit uploader only accepts CSV. Before training, check for a `Date` column, numeric target/baseline columns and a weekly frequency, and cap the file size.
+- **Endpoint auth**: put the Cloud Run app behind **Identity-Aware Proxy** rather than allowing unauthenticated access.
+- **Audit logging**: turn on Cloud Audit Logs for BigQuery and Cloud Storage data access, and send app logs to Cloud Logging.
+
+## 🚀 Path to Production
+
+1. **Package the code**: move the `load_dataframe` / `eval_model` helpers into the missing `forecast` module and pin dependencies (Darts, PyTorch, Prophet) in a container image.
+2. **Pipeline**: turn the notebook steps into **Vertex AI Pipelines** components, triggered weekly by Cloud Scheduler. Write forecasts and MAE to BigQuery.
+3. **Model selection & evaluation**: backtest each series (`historical_forecasts`) on rolling windows, and only promote a model to the **Vertex AI Model Registry** if it beats the benchmark MAE.
+4. **Serving**: deploy the Streamlit app to **Cloud Run**, reading precomputed forecasts from BigQuery instead of training models inside the request.
+5. **CI/CD**: **Cloud Build** runs lint/tests, builds images into Artifact Registry and deploys the pipeline and app.
+6. **Observability**: Cloud Logging and Monitoring for pipeline failures and latency, plus alerts when forecast error drifts above the benchmark.
+7. **Cost & scaling**: CPU is enough for the statistical models. Use GPU training only for N-BEATS/TCN/Transformer. Cloud Run scales to zero.
+8. **Governance**: label resources, set dataset-level access, and record model lineage in Vertex AI Experiments.
 
 ## 👤 Author
 
