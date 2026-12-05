@@ -1,178 +1,248 @@
-# Time_Series_Darts
+# Time Series Forecasting with Darts
 
-### Environment Setup
+**Benchmarking statistical, ML and deep-learning forecasters (Prophet, ARIMA, Theta, N-BEATS, TCN, Transformer and more) on weekly warehouse demand data, then comparing them against an existing baseline forecast.**
 
-###### Python Version ---> 3.7.11
+![Python](https://img.shields.io/badge/Python-3.7-3776AB?logo=python&logoColor=white)
+![Darts](https://img.shields.io/badge/Darts-0.17-0A7BBB)
+![PyTorch](https://img.shields.io/badge/PyTorch-1.10-EE4C2C?logo=pytorch&logoColor=white)
+![Prophet](https://img.shields.io/badge/Prophet-1.0-1877F2)
+![Weights & Biases](https://img.shields.io/badge/Weights_%26_Biases-sweeps-FFBE00?logo=weightsandbiases&logoColor=black)
+![Streamlit](https://img.shields.io/badge/Streamlit-1.7-FF4B4B?logo=streamlit&logoColor=white)
+![Jupyter](https://img.shields.io/badge/Jupyter-notebooks-F37626?logo=jupyter&logoColor=white)
 
-###### Environment Yaml Files ---> The yaml file for environment can be found [here](https://github.com/Ashwinikumar1/Time_Series_Darts/tree/main/environment_variables)
+---
 
-### Methodology 
+## 📌 Overview
 
-We are provided 4 Timeseries i.e. ["req_ThunB2B_AA", "req_ThunB2B_PP", "req_ThunB2B_Sorter", "req_ThunB2C"] and for all of them we are also provided Benchmark Forcasts from the client i.e. ["BOL_B2B AA Thun", "BOL_B2B P&P Thun", 
-"BOL_B2B Sorter Thun", "BOL_B2C Thun"]. The objective of this project are as follows:
+This project explores weekly demand forecasting for warehouse request volumes (2017 – early 2022) using the
+[Darts](https://github.com/unit8co/darts) library. Each target series came with an existing **benchmark forecast**, and the goals were to:
 
-1. Try multiple DARTS model to find out which model beats the benchmark Model. Mean Absolute Error (MAE) is used to evaluate the model. Data Before '2021-01-04’  is used as training data and after this as test data
-2. For the best models for each time Series Hyperparameter Tune the best model to see if it beats the becnhmark. 
-3. Create Useful pipeline so it can be replicated across datasets
+1. **Try many Darts models** and find which ones beat the benchmark. Models are scored with **Mean Absolute Error (MAE)**; data before `2021-01-04` is used for training and data after it for validation.
+2. **Tune hyperparameters** of the best model for each series using Weights & Biases grid-search sweeps.
+3. **Build a reusable pipeline** (load → filter → split → train → evaluate → plot) that can be run on other series and datasets.
+4. **Test covariates**: check whether sales-order quantities used as past/future covariates make forecasts better.
 
-### Objective 1 : Trial Out different models to see which model works best. 
-The code used for this excercise can be found [here](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Codes/All_Model_Trial.ipynb). We do two trials first on Raw Time Series Data and second on Filtered Time Series. Filtered Time Series Gives better results. 
+Target series: `req_ThunB2B_AA`, `req_ThunB2B_PP`, `req_ThunB2B_Sorter`, `req_ThunB2C`, their sum, and sub-series of the Sorter stream.
 
-##### Why Filter Time Series
-Our Data is very noisy with sudden Peaks and Troughs. This type of time series is very difficult to handle by any forcasting models. Filtering helped us to control 
-these peaks while keeping the data as it is. Thus model performs better. The plot of Noisy Time Series v/s Filtered timeseries for Req_thun_B2B_Sorter can be found below, it clearly shows that filtering helps to control peaks
+## 🏗️ Architecture
 
-![image](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Insights/filtered_data.PNG)
+```mermaid
+flowchart LR
+    subgraph Data
+        A["Weekly master CSV<br/>(_Final_master_df_..._v9_with_Bolzano.csv)"]
+        B["Sales-joined CSV<br/>(+ SO_QTY_* covariates)"]
+    end
 
-## Summary Objective 1 : Best model summary of all variables
+    subgraph Prep["Preprocessing (pandas + Darts)"]
+        C["load_dataframe()<br/>Date index, W-MON freq"]
+        D["TimeSeries.from_dataframe()"]
+        E["GaussianProcessFilter<br/>(ExpSineSquared + RBF kernel)"]
+        F["Scaler"]
+        G["split_before('2021-01-04')<br/>train / validation"]
+    end
 
-Summary of all best performing models based on MAE & model learning from data is as follows :
+    subgraph Models["Darts models"]
+        H["Statistical<br/>Prophet, AutoARIMA, Theta,<br/>ExponentialSmoothing, FFT"]
+        I["Deep learning<br/>N-BEATS, TCN, RNN/BlockRNN,<br/>Transformer, TFT"]
+        J["Regression<br/>LinearRegression, RandomForest"]
+    end
 
-| Variable Name |model |	loss_benchmark|	loss_model|Plot Models Prediction |
-|------|------| ------- | -------| ------ |
-| Sum of all variables(Total Thun) |Prophet	| 51986 |	47985 | ![Prophet Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Sum_All_Variablesfiltered/Prophet.png)|
-| req_ThunB2B_AA |Theta(2)|	23509.7	|16320.1| ![Theta Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2B_AAfiltered/Theta.png)|
-| req_ThunB2B_PP |NBEATSModel |	11758.0	 |11494.8 | ![N beats Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2B_PPfiltered/NBEATSModel.png) |
-| req_ThunB2B_Sorter |Prophet|	33980.2	|38167.9 |![Prophet Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2B_Sorterfiltered/Prophet.png) |
-| req_ThunB2C |Auto-ARIMA	| 4775 |	5456 | ![Arima Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2Cfiltered/AutoARIMA.png)|
+    subgraph Eval["Evaluation & tracking"]
+        K["MAE / MAPE vs<br/>benchmark forecast"]
+        L["Weights & Biases<br/>runs + grid sweeps"]
+        M["Outputs/<br/>plots, valid_data.csv, summaries"]
+    end
 
-### Detailed Analysis for each Variable
+    N["Streamlit app<br/>(Codes/main.py)"]
 
-##### 1. Sum of all variables(Total Thun): Prophet Model beats the benchmark model by a margin of 4k. All other models perform worse than the benchmark model
+    A --> C
+    B --> C
+    C --> D --> E --> F --> G
+    G --> H & I & J
+    H & I & J --> K
+    K --> L
+    K --> M
+    A --> N
+    N -->|"pick series, baseline, model"| H
+    N --> I
+```
 
-|model |	loss_benchmark|	loss_model|Plot Models Prediction |
-|------| ------- | -------| ------ |
-|Prophet	| 51986 |	47985 | ![Prophet Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Sum_All_Variablesfiltered/Prophet.png)|
-|TCN Model |	51986 |	63071 |![TCN Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Sum_All_Variablesfiltered/TCNModel.png) |
-|N Beats Model |	51986 |	73559 |![N Beats Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Sum_All_Variablesfiltered/NBEATSModel.png) |
+### Experiment loop (hyperparameter tuning)
 
-Complete output for this trial can be found at this [location](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Sum_All_Variablesfiltered)
+```mermaid
+sequenceDiagram
+    participant NB as Notebook
+    participant W as W&B Sweep
+    participant D as Darts model
+    NB->>W: wandb.sweep(sweep_config) (grid)
+    loop each config
+        W->>NB: train() with wandb.config
+        NB->>D: fit(train_data_filter)
+        D-->>NB: predict(len(val))
+        NB->>W: log loss_train, loss_benchmark, chart
+    end
+    W-->>NB: best hyperparameters
+```
 
-##### 2. req_ThunB2B_AA : Multiple Models are able to beat the benchmark model with comfortable margin. The list of models are as follows :
+## ✨ Key Features
 
-|model| loss_benchmark |	loss_model | Plot Models Prediction |
-|------| ------- | -------| ------ |
-|Theta(2)|	23509.7	|16320.1| ![Theta Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2B_AAfiltered/Theta.png)|
-|TCNModel 	|23509.7|	17404.3| ![TCN Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2B_AAfiltered/TCNModel.png)|
-|Auto-ARIMA	|23509.7|	17649.3| ![Arima Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2B_AAfiltered/AutoARIMA.png)|
-|NBEATSModel| 	23509.7|	18466.6| ![NBeats Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2B_AAfiltered/NBEATSModel.png)|
-|Prophet	|23509.7|	18683.2| ![Prophet Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2B_AAfiltered/Prophet.png) |
+- **Multi-model benchmarking**: one function trains and scores many Darts models on each series.
+- **Noise filtering**: a Gaussian Process filter smooths sudden peaks and troughs, which made forecasts better than training on the raw series.
+- **Benchmark comparison**: every model's MAE is reported next to the MAE of the existing benchmark forecast.
+- **Hyperparameter sweeps** with Weights & Biases (Prophet and Exponential Smoothing grids).
+- **Covariate experiments**: sales-order quantities (`SO_QTY_*`) used as past and future covariates for N-BEATS, TCN, BlockRNN, Transformer, LinearRegression and RandomForest.
+- **Interactive Streamlit app**: upload a CSV, pick a target series, a baseline column and a model, then train/test and see the MAE.
 
-But though many models beat the Time Series by comfortable margin, we should be looking at N beats Model as its curve looks best fit. Complete output for this trial
-can be found at this [location](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2B_AAfiltered)
+## 🧰 Tech Stack
 
-##### 3. req_ThunB2B_PP : Only 4 models i.e. TCNModel,Theta,Auto-ARIMA and NBEATSModel beat the benchmark model.But if you look at the curve N beats model gives you the best curve.
+| Area | Tools |
+|------|-------|
+| Forecasting | Darts 0.17 (Prophet, AutoARIMA/pmdarima, Theta, ExponentialSmoothing, FFT, N-BEATS, TCN, RNN, Transformer, TFT, RegressionModel, RandomForest) |
+| Deep learning | PyTorch 1.10 / PyTorch Lightning |
+| Data | pandas, NumPy, scikit-learn (GP kernels) |
+| Experiment tracking | Weights & Biases |
+| Visualisation / UI | matplotlib, Plotly, Streamlit |
+| Environment | Python 3.7, Conda |
 
-|model |	loss_benchmark |	loss_model |Plot Models Prediction |
-|------| ------- | -------| ------ |
-|TCNModel | 	11758.0	|9843.7 | ![TCN Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2B_PPfiltered/TCNModel.png) |
-|Theta(2) |	11758.0	|10560.3 | ![Theta Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2B_PPfiltered/Theta.png) |
-|Auto-ARIMA |	11758.0	|10705.8 | ![Arima Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2B_PPfiltered/AutoARIMA.png) |
-|NBEATSModel |	11758.0	 |11494.8 | ![N beats Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2B_PPfiltered/NBEATSModel.png) |
+## 📁 Repository Structure
 
-But though many models beat the Time Series by comfortable margin, we should be looking at N beats Model as its curve looks best fit. Complete output for this trial
-can be found at this [location](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2B_PPfiltered)
+```
+Time_Series_Darts/
+├── Codes/
+│   ├── All_Model_Trial.ipynb                       # Objective 1: try all models on raw vs filtered series
+│   ├── Forecast_AllTime_Series.ipynb               # Reusable model_pipeline() over every series
+│   ├── TimeSeries_Experimentation.ipynb            # W&B sweep: Prophet tuning (req_ThunB2B_Sorter)
+│   ├── TimeSeries_Experimentation-Req_ThunB2c.ipynb# W&B sweep: Exponential Smoothing tuning (req_ThunB2C)
+│   ├── Time_Series_Models_Covariates.ipynb         # Past-covariate experiments (SO_QTY_*)
+│   ├── Time_Series_Models_Future_Covariates.ipynb  # Future-covariate experiments
+│   ├── Demo_Weight_Bias_DART.ipynb                 # Small W&B + Darts sweep demo (N-BEATS)
+│   ├── main.py                                     # Streamlit forecasting app
+│   ├── requirements.txt                            # pip freeze of the working environment
+│   └── *.csv                                       # Model summary tables written by the notebooks
+├── Outputs/
+│   ├── Insights/                                   # Filtered vs raw plot, summary tables
+│   ├── Before_Filtering/                           # Per-series model plots, raw and filtered
+│   ├── Sum_All_Variables*/                         # Results for the summed series
+│   ├── Hyperparam_tuning/                          # Sweep results + best model plot
+│   ├── Past_Covariates_Trials/                     # Covariate model plots per forecast window
+│   └── req_ThunB2B_*/                              # Prophet runs on Sorter sub-series
+├── environment_variables/environment.yml           # Conda environment export (Windows, Python 3.7)
+├── _Final_master_df_2022_2017_v9_with_Bolzano.csv  # Weekly master dataset
+└── _Final_master_df_2022_2017_v9_with_Bolzano-sales_joined.csv  # Same + SO_QTY_* covariates
+```
 
-##### 4. req_ThunB2B_Sorter : No Models beats the benchmark model. The best performing model is prophet which has MAE - 4k more than the benchmark. We will tune the parameters for this model
+## 🚀 Getting Started
 
-|model |	loss_benchmark	|loss_model | Plot Models Prediction |
-|------| ------- | -------| ------ |
-|Prophet|	33980.2	|38167.9 |![Prophet Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2B_Sorterfiltered/Prophet.png) |
-|Theta(2)|	33980.2	|42468.7 |![Theta Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2B_Sorterfiltered/Theta.png) |
-|ExponentialSmoothing |	33980.2 |	48377.8 |![Exponential Smoothing Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2B_Sorterfiltered/ExponentialSmoothing.png) |
+### Prerequisites
+- Python 3.7 (the original environment used 3.7.11)
+- Conda (recommended) or pip
+- A Weights & Biases account, if you want to run the sweep notebooks
 
-Complete output for this trial can be found at this [location](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2B_Sorterfiltered)
+### Setup
 
-##### 5. req_ThunB2C : No Models beats the benchmark model. The best performing model is prophet which has MAE - 4k more than the benchmark.
+```bash
+git clone https://github.com/Ashwinikumar1/Time_Series_Darts.git
+cd Time_Series_Darts
 
-|model |	loss_benchmark|	loss_model|Plot Models Prediction |
-|------| ------- | -------| ------ |
-|Auto-ARIMA	| 4775 |	5456 | ![Arima Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2Cfiltered/AutoARIMA.png)|
-|FFT |	4775 |	6892 |![FFT Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2Cfiltered/FFT.png) |
-|Prophet |	4775 |	6929 |![Prophet Plot](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2Cfiltered/Prophet.png) |
+# Option A: Conda (exported on Windows; some platform-specific builds may need to be relaxed)
+conda env create -f environment_variables/environment.yml
+conda activate practice
 
-Complete output for this trial can be found at this [location](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Before_Filtering/req_ThunB2Cfiltered)
+# Option B: pip
+python -m venv .venv && source .venv/bin/activate
+pip install -r Codes/requirements.txt
+pip install wandb jupyter
+```
 
-### Objective 2 : For req_ThunB2B_Sorter & req_ThunB2C do hyperparameter tuning.
+### Environment variables
+Only the W&B notebooks need credentials. Run `wandb login` once, or set:
 
-##### Hyperparam Tuning : req_ThunB2B_Sorter
+```bash
+export WANDB_API_KEY=<your-wandb-api-key>
+```
 
-After doing multiple trials and experimentation, we have been able to reach MAE of 35630 as compared to benchmark error of 33980. Before Tuning it was 38167.This has been achieved using Prophet model with below hyperparams. The Grid Search was done on following hyperparams:
+The notebooks call `wandb.init(project="TimeSeries", entity=...)`. Change `entity` to your own W&B user or team.
 
+### Run
 
-####       "seasonality_mode" : {"values":['additive','multiplicative']},
-####       "n_changepoints" : {"values" : [5,10,20,30,40,50,60,70,80]},
-####       "changepoint_range" : {"values" : [0.5,0.6,0.7,0.8,0.9]},
-####       "seasonality_prior_scale" : {"values" :[5,10,20,30,40,50]
+```bash
+# Notebooks
+jupyter notebook Codes/
 
-Grid Search Resulted in best hyperparams as follows :
+# Streamlit app (run from the repo root so the default CSV path resolves)
+streamlit run Codes/main.py
+```
 
-  |changepoint_range| n_changepoints |	seasonality_mode |	seasonality_prior_scale |
-  |------| ------- | -------| ------ |
-  | 0.8 |	30	| additive |	30 |
- 
-Few Trials which did not work are as follows :
+> **Note:** `Codes/main.py` imports a helper module named `forecast` (`load_dataframe`, `eval_model`) that is not in this repo. Before the app will run, add that module, for example by pulling the `load_dataframe` / evaluation helpers out of the notebooks.
 
-  1. Interpolation of Covid 2020 when demand was very less with 2019 observations
-  2. Ensembling Prophet with ExponentialSmoothing model and FFT() as they are second best model
-  3. Ignoring the covid period
+Some notebooks set `filename` to a local Windows path. Point it at the CSVs in the repo root.
 
-The results of hyperparam are documented in this [csv](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Outputs/Hyperparam_tuning/req_ThunB2B_Sorter-hyperparms_tuning.csv)
+## 📊 Results
 
+All numbers below come from the notebook outputs saved in `Outputs/` and `Codes/*.csv`. MAE is computed on the validation period starting `2021-01-04`.
 
-##### Hyperparam Tuning : req_ThunB2B_Sorter
+### Objective 1: best model per series (filtered data)
 
-By hyperparameter tuning, we beat the benchmark model. Our model MAE is 4038 as compared to 4774 from benchmark Before hyperparam tuning it was around 6000. The best model is exponential smoothing. The Grid Search was done on following hyperparams:
+| Series | Best model | Benchmark MAE | Model MAE | Plot |
+|--------|-----------|---------------|-----------|------|
+| Sum of all series | Prophet | 51,986 | 47,985 | [plot](Outputs/Sum_All_Variablesfiltered/Prophet.png) |
+| req_ThunB2B_AA | Theta | 23,509.7 | 16,320.1 | [plot](Outputs/Before_Filtering/req_ThunB2B_AAfiltered/Theta.png) |
+| req_ThunB2B_PP | N-BEATS | 11,758.0 | 11,494.8 | [plot](Outputs/Before_Filtering/req_ThunB2B_PPfiltered/NBEATSModel.png) |
+| req_ThunB2B_Sorter | Prophet | 33,980.2 | 38,167.9 | [plot](Outputs/Before_Filtering/req_ThunB2B_Sorterfiltered/Prophet.png) |
+| req_ThunB2C | AutoARIMA | 4,775 | 5,456 | [plot](Outputs/Before_Filtering/req_ThunB2Cfiltered/AutoARIMA.png) |
 
-####   "trend" : {"values" :[ModelMode.ADDITIVE, ModelMode.MULTIPLICATIVE,ModelMode.NONE]},
-####  "damped" :{"values" : [True,False]},
-####   "seasonal":{"values" :[SeasonalityMode.ADDITIVE, SeasonalityMode.MULTIPLICATIVE, SeasonalityMode.NONE]},
-####   "seasonal_periods" :{"values":[4,8,16,24,32,52,53,56,60,72]}
+For `req_ThunB2B_AA`, Theta, TCN, AutoARIMA, N-BEATS and Prophet all beat the benchmark. For `req_ThunB2B_PP`, TCN (9,843.7), Theta, AutoARIMA and N-BEATS beat it. In both cases N-BEATS was preferred because its forecast curve fit the data best.
 
-Grid Search Resulted in best hyperparams as follows :
+**Why filter?** The raw series are noisy, with sharp peaks and troughs. Gaussian Process filtering smooths these while keeping the overall shape, and models trained on filtered data did better.
 
- |trend| damped |	seasonal |	seasonal_periods |
- |------| ------- | -------| ------ |
- | ModelMode.ADDITIVE |	TRUE	| SeasonalityMode.ADDITIVE |	52 |
+![Raw vs filtered series](Outputs/Insights/filtered_data.PNG)
 
-The code used for hyperparam tuning is placed at this [location](https://github.com/Ashwinikumar1/Time_Series_Darts/blob/main/Codes/TimeSeries_Experimentation-Req_ThunB2c.ipynb)
+### Objective 2: hyperparameter tuning (W&B grid sweeps)
 
-### Modelling Using Past Covariates
+| Series | Model | Search space | Best params | MAE before → after | Benchmark |
+|--------|-------|--------------|-------------|--------------------|-----------|
+| req_ThunB2B_Sorter | Prophet | `seasonality_mode`, `n_changepoints` (5–80), `changepoint_range` (0.5–0.9), `seasonality_prior_scale` (5–50) | additive, 30 changepoints, range 0.8, prior 30 | 38,167 → 35,630 | 33,980 |
+| req_ThunB2C | ExponentialSmoothing | `trend`, `damped`, `seasonal`, `seasonal_periods` (4–72) | additive trend, damped, additive seasonal, 52 periods | ~6,000 → 4,038 | 4,774 |
 
-After further analysis, we created new variables called Sales Order Quantity for 4 different periods. We will use these variables as Past Covariates and compare with model without past covariates to see if past covariates. 
+Ideas that did **not** help the Sorter series: replacing the 2020 COVID dip with 2019 values, ensembling Prophet with Exponential Smoothing and FFT, and leaving out the COVID period.
+Full sweep results: [`Outputs/Hyperparam_tuning/req_ThunB2B_Sorter-hyperparms_tuning.csv`](Outputs/Hyperparam_tuning/req_ThunB2B_Sorter-hyperparms_tuning.csv).
 
-We created four different models and use it predict 4 different periods:
+### Past covariates (sales-order quantity)
 
-| Variable Name | Start Date | End Date | # of Weeks |
-| -------| ------ | -------| ------ |
-| SO_QTY_20210315 | 2021-03-22 | 2021-06-07 | 12 |
-| SO_QTY_20210607 | 2021-06-14 | 2021-08-30 | 12 |
-| SO_QTY_20210830 | 2021-09-06 | 2021-11-22 | 12 |
-| SO_QTY_20211122 | 2021-11-29 | 2022-01-31 | 10 |
+Four separate models predict four windows, each using its own `SO_QTY_*` covariate:
 
-#### Various Model Trial Summary 
+| Covariate | Forecast window | Weeks |
+|-----------|-----------------|-------|
+| SO_QTY_20210315 | 2021-03-22 → 2021-06-07 | 12 |
+| SO_QTY_20210607 | 2021-06-14 → 2021-08-30 | 12 |
+| SO_QTY_20210830 | 2021-09-06 → 2021-11-22 | 12 |
+| SO_QTY_20211122 | 2021-11-29 → 2022-01-31 | 10 |
 
-Various Model were tried, the summary clearly shows that NBeats Model is performing well and shows a lot of improvement with Past Covariates.
+MAE without and with covariates (benchmark in brackets):
 
-|                  | SO\_QTY\_20210315 |                         |                 |                                                                                                                                                                       | SO\_QTY\_20210607 |                         |                 |                                                                                                                                                                       | SO\_QTY\_20210830 |                         |                 |                                                                                                                                                                       | SO\_QTY\_20211122 |                         |                 |                                                                                                                                                                       |
-| ---------------- | ----------------- | ----------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ----------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ----------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ----------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Models           | Model\_Loss       | Model\_Loss\_Covariates | loss\_benchmark | Model Prediction Plot                                                            | Model\_Loss       | Model\_Loss\_Covariates | loss\_benchmark | Model Prediction Plot                                                                                                                                                 | Model\_Loss       | Model\_Loss\_Covariates | loss\_benchmark | Model Prediction Plot                                                                                                                                                 | Model\_Loss       | Model\_Loss\_Covariates | loss\_benchmark | Model Prediction Plot                                                                                                                                                 |
-| NBEATSModel      | 30325.7           | 26818.5                 | 73494.5         | ![NBEATSModel  Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/NBeatsModel\_SO\_QTY\_20210315.png)           | 113385.3          | 29018.7                 | 41794.7         | ![NBEATSModel  Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/NBeatsModel\_SO\_QTY\_20210607.png)           | 153271.0          | 138060.4                | 58756.5         | ![NBEATSModel  Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/NBeatsModel\_SO\_QTY\_20210830.png)           | 104097.1          | 42380.9                 | 48203.2         | ![NBEATSModel  Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/NBeatsModel\_SO\_QTY\_20211122.png)           |
-| BlockRNNModel    | 183724.4          | 183654.2                | 73494.5         | ![BlockRNNModel Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/BlockRNNModel\_SO\_QTY\_20210315.png)        | 160021.4          | 159951.2                | 41794.7         | ![BlockRNNModel Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/BlockRNNModel\_SO\_QTY\_20210607.png)        | 249280.5          | 249210.3                | 58756.5         | ![BlockRNNModel Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/BlockRNNModel\_SO\_QTY\_20210830.png)        | 218586.8          | 218516.5                | 48203.2         | ![BlockRNNModel Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/BlockRNNModel\_SO\_QTY\_20211122.png)        |
-| LinearRegression | 23482.4           | 23347.5                 | 73494.5         | ![LinearRegression Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/RegressionModel\_SO\_QTY\_20210315.png)   | 26744.6           | 26737.7                 | 41794.7         | ![LinearRegression Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/RegressionModel\_SO\_QTY\_20210607.png)   | 42084.5           | 41696.6                 | 58756.5         | ![LinearRegression Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/RegressionModel\_SO\_QTY\_20210830.png)   | 30778.4           | 29069.3                 | 48203.2         | ![LinearRegression Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/RegressionModel\_SO\_QTY\_20211122.png)   |
-| RandomForest     | 37304.9           | 37266.0                 | 73494.5         | ![RandomForest Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/RandomForest\_SO\_QTY\_20210315.png)          | 53048.8           | 54403.5                 | 41794.7         | ![RandomForest Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/RandomForest\_SO\_QTY\_20210607.png)          | 95228.3           | 97509.2                 | 58756.5         | ![RandomForest Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/RandomForest\_SO\_QTY\_20210830.png)          | 92189.4           | 88316.2                 | 48203.2         | ![RandomForest Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/RandomForest\_SO\_QTY\_20211122.png)          |
-| TCNModel         | 54464.1           | 42427.5                 | 73494.5         | ![TCNModel  Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/TCNModel\_SO\_QTY\_20210315.png)                 | 47941.3           | 60461.0                 | 41794.7         | ![TCNModel  Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/TCNModel\_SO\_QTY\_20210607.png)                 | 130264.8          | 133425.2                | 58756.5         | ![TCNModel  Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/TCNModel\_SO\_QTY\_20210830.png)                 | 91607.0           | 83487.6                 | 48203.2         | ![TCNModel  Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/TCNModel\_SO\_QTY\_20211122.png)                 |
-| TransformerModel | 183546.5          | 180871.4                | 73494.5         | ![TransformerModel  Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/TransformerModel\_SO\_QTY\_20210315.png) | 159443.3          | 156036.6                | 41794.7         | ![TransformerModel  Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/TransformerModel\_SO\_QTY\_20210607.png) | 248105.7          | 243976.0                | 58756.5         | ![TransformerModel  Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/TransformerModel\_SO\_QTY\_20210830.png) | 216624.4          | 211777.5                | 48203.2         | ![TransformerModel  Plot](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/Past\_Covariates\_Trials/TransformerModel\_SO\_QTY\_20211122.png) |
+| Model | 2021-03-15 (73,494.5) | 2021-06-07 (41,794.7) | 2021-08-30 (58,756.5) | 2021-11-22 (48,203.2) |
+|-------|-----------------------|-----------------------|-----------------------|-----------------------|
+| N-BEATS | 30,325.7 → 26,818.5 | 113,385.3 → 29,018.7 | 153,271.0 → 138,060.4 | 104,097.1 → 42,380.9 |
+| LinearRegression | 23,482.4 → 23,347.5 | 26,744.6 → 26,737.7 | 42,084.5 → 41,696.6 | 30,778.4 → 29,069.3 |
+| RandomForest | 37,304.9 → 37,266.0 | 53,048.8 → 54,403.5 | 95,228.3 → 97,509.2 | 92,189.4 → 88,316.2 |
+| TCN | 54,464.1 → 42,427.5 | 47,941.3 → 60,461.0 | 130,264.8 → 133,425.2 | 91,607.0 → 83,487.6 |
+| BlockRNN | 183,724.4 → 183,654.2 | 160,021.4 → 159,951.2 | 249,280.5 → 249,210.3 | 218,586.8 → 218,516.5 |
+| Transformer | 183,546.5 → 180,871.4 | 159,443.3 → 156,036.6 | 248,105.7 → 243,976.0 | 216,624.4 → 211,777.5 |
 
-## Model Subparts of Thun B2B Sorter
+N-BEATS gained the most from past covariates. Plots are in [`Outputs/Past_Covariates_Trials/`](Outputs/Past_Covariates_Trials).
 
-Analysis hows ouput of running prophet model on Subparts, it clearly shows that for most scenarios MAPE for overall series is equivalent to subpart series
+### Sorter sub-series (Prophet)
 
+| Series | MAPE (%) | MAE |
+|--------|----------|-----|
+| req_ThunB2B_Sorter | 31.1 | 37,018.3 |
+| req_ThunB2B_Sort_BVB | 31.4 | 6,704.9 |
+| req_ThunB2B_Sort_SM | 34.1 | 33,424.9 |
+| req_ThunB2B_SortSM_10more_no | 31.1 | 2,128.4 |
+| req_ThunB2B_SortSM_10more_yes | 37.8 | 33,307.3 |
 
-| Variable Name                     | Loss\_mape (in %age) | Loss\_mae | Ouput Image                                                                                                                                 |
-| --------------------------------- | -------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| req\_ThunB2B\_Sorter              | 31.1                 | 37018.3   | ![Sort_BVB](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/req\_ThunB2B\_Sorter\_without\_benchmark/prophet.png) |
-| req\_ThunB2B\_Sort\_BVB           | 31.4                 | 6704.9    | ![Sort_BVB](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/req\_ThunB2B\_Sort\_BVB/prophet.png)                  |
-| req\_ThunB2B\_Sort\_SM            | 34.1                 | 33424.9   | ![Sort_SM](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/req\_ThunB2B\_Sort\_SM/prophet.png)                    |
-| req\_ThunB2B\_SortSM\_10more\_no  | 31.1                 | 2128.4    | ![10more_no](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/req\_ThunB2B\_SortSM\_10more\_no/prophet.png)        |
-| req\_ThunB2B\_SortSM\_10more\_yes | 37.8                 | 33307.3   | ![10more_yes](https://github.com/Ashwinikumar1/Time\_Series\_Darts/blob/main/Outputs/req\_ThunB2B\_SortSM\_10more\_yes/prophet.png)      |
+For most sub-series, the MAPE is about the same as for the aggregate Sorter series.
+
+## 👤 Author
+
+**Ashwini Kumar**: [github.com/Ashwinikumar1](https://github.com/Ashwinikumar1)
