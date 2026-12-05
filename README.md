@@ -24,22 +24,9 @@ This project explores weekly demand forecasting for warehouse request volumes (2
 
 Target series: `req_ThunB2B_AA`, `req_ThunB2B_PP`, `req_ThunB2B_Sorter`, `req_ThunB2C`, their sum, and sub-series of the Sorter stream.
 
-## 🏗️ Architecture
+## 🔁 Experiment loop
 
-![Target architecture on Google Cloud](docs/architecture/gcp_architecture.png)
-
-*Target architecture on Google Cloud. Run locally today (Jupyter + Streamlit); this is the production target.*
-
-- **Cloud Storage + BigQuery**: the weekly master CSVs and `SO_QTY_*` covariate files land in Cloud Storage and are loaded into BigQuery. BigQuery also stores the benchmark forecast, model forecasts and MAE results.
-- **Vertex AI Workbench**: the place to run the existing Darts notebooks (model benchmarking, GP filtering, covariate trials).
-- **Vertex AI Pipelines + Cloud Scheduler**: the notebook steps (load → filter → split → train → evaluate) packaged as a pipeline and retrained weekly to match the `W-MON` data frequency.
-- **Vertex AI Experiments / Model Registry**: tracks sweep runs and MAE vs. benchmark (a managed alternative to the W&B sweeps used here) and versions the best model per series.
-- **Cloud Run**: hosts the Streamlit app (`Codes/main.py`) behind IAP. Cloud Build and Artifact Registry build and ship the container.
-- **Secret Manager, IAM, Cloud Logging/Monitoring**: hold the W&B API key, give each component its own least-privilege service account, and provide logs and alerts.
-
-Diagram source: [`docs/architecture/gcp_architecture.py`](docs/architecture/gcp_architecture.py) (built with the `diagrams` library).
-
-### Experiment loop (hyperparameter tuning)
+Each series follows the same flow: load → filter → split → train → evaluate → plot. Hyperparameter tuning runs as a W&B grid sweep:
 
 ```mermaid
 sequenceDiagram
@@ -227,26 +214,6 @@ N-BEATS gained the most from past covariates. Plots are in [`Outputs/Past_Covari
 | req_ThunB2B_SortSM_10more_yes | 37.8 | 33,307.3 |
 
 For most sub-series, the MAPE is about the same as for the aggregate Sorter series.
-
-## 🔐 Security
-
-- **Secrets**: the W&B API key should come from `wandb login` / an environment variable locally and from **Secret Manager** on Google Cloud. Never hard-code it in notebooks.
-- **IAM least privilege**: separate service accounts for the pipeline (BigQuery Data Editor on the forecast dataset, Storage Object Viewer on the input bucket) and for Cloud Run (BigQuery Data Viewer only).
-- **Data handling**: the inputs are aggregated weekly volumes with no personal data. Keep raw business data in a private bucket/dataset. Notebook outputs and CSVs are committed, so clear outputs or swap in sample data before sharing.
-- **Input validation**: the Streamlit uploader only accepts CSV. Before training, check for a `Date` column, numeric target/baseline columns and a weekly frequency, and cap the file size.
-- **Endpoint auth**: put the Cloud Run app behind **Identity-Aware Proxy** rather than allowing unauthenticated access.
-- **Audit logging**: turn on Cloud Audit Logs for BigQuery and Cloud Storage data access, and send app logs to Cloud Logging.
-
-## 🚀 Path to Production
-
-1. **Package the code**: move the `load_dataframe` / `eval_model` helpers into a `forecast` module and pin dependencies (Darts, PyTorch, Prophet) in a container image.
-2. **Pipeline**: turn the notebook steps into **Vertex AI Pipelines** components, triggered weekly by Cloud Scheduler. Write forecasts and MAE to BigQuery.
-3. **Model selection & evaluation**: backtest each series (`historical_forecasts`) on rolling windows, and only promote a model to the **Vertex AI Model Registry** if it beats the benchmark MAE.
-4. **Serving**: deploy the Streamlit app to **Cloud Run**, reading precomputed forecasts from BigQuery instead of training models inside the request.
-5. **CI/CD**: **Cloud Build** runs lint/tests, builds images into Artifact Registry and deploys the pipeline and app.
-6. **Observability**: Cloud Logging and Monitoring for pipeline failures and latency, plus alerts when forecast error drifts above the benchmark.
-7. **Cost & scaling**: CPU is enough for the statistical models. Use GPU training only for N-BEATS/TCN/Transformer. Cloud Run scales to zero.
-8. **Governance**: label resources, set dataset-level access, and record model lineage in Vertex AI Experiments.
 
 ## 👤 Author
 
