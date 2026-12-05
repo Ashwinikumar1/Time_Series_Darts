@@ -26,9 +26,9 @@ Target series: `req_ThunB2B_AA`, `req_ThunB2B_PP`, `req_ThunB2B_Sorter`, `req_Th
 
 ## 🏗️ Architecture
 
-> **Reference deployment, not deployed.** This project runs locally (Jupyter notebooks + a Streamlit app). The diagram shows how the same pipeline would run on Google Cloud.
+![Target architecture on Google Cloud](docs/architecture/gcp_architecture.png)
 
-![Google Cloud Architecture](docs/architecture/gcp_architecture.png)
+*Target architecture on Google Cloud. Run locally today (Jupyter + Streamlit); this is the production target.*
 
 - **Cloud Storage + BigQuery**: the weekly master CSVs and `SO_QTY_*` covariate files land in Cloud Storage and are loaded into BigQuery. BigQuery also stores the benchmark forecast, model forecasts and MAE results.
 - **Vertex AI Workbench**: the place to run the existing Darts notebooks (model benchmarking, GP filtering, covariate trials).
@@ -117,7 +117,7 @@ Time_Series_Darts/
 ## 🚀 Getting Started
 
 ### Prerequisites
-- Python 3.7 (the original environment used 3.7.11)
+- Python 3.7 (tested on 3.7.11)
 - Conda (recommended) or pip
 - A Weights & Biases account, if you want to run the sweep notebooks
 
@@ -127,7 +127,7 @@ Time_Series_Darts/
 git clone https://github.com/Ashwinikumar1/Time_Series_Darts.git
 cd Time_Series_Darts
 
-# Option A: Conda (exported on Windows; some platform-specific builds may need to be relaxed)
+# Option A: Conda
 conda env create -f environment_variables/environment.yml
 conda activate practice
 
@@ -156,9 +156,11 @@ jupyter notebook Codes/
 streamlit run Codes/main.py
 ```
 
-> **Note:** `Codes/main.py` imports a helper module named `forecast` (`load_dataframe`, `eval_model`) that is not in this repo. Before the app will run, add that module, for example by pulling the `load_dataframe` / evaluation helpers out of the notebooks.
+### Known limitations
 
-Some notebooks set `filename` to a local Windows path. Point it at the CSVs in the repo root.
+- `Codes/main.py` imports a `forecast` module (`load_dataframe`, `eval_model`) that isn't in the repo. Extract those helpers from the notebooks before running the app.
+- Some notebooks set `filename` to a local Windows path. Point it at the CSVs in the repo root.
+- `environment.yml` was exported on Windows; platform-specific builds may need relaxing on macOS/Linux.
 
 ## 📊 Results
 
@@ -228,16 +230,16 @@ For most sub-series, the MAPE is about the same as for the aggregate Sorter seri
 
 ## 🔐 Security
 
-- **Secrets**: the W&B API key should come from `wandb login` / an environment variable locally and from **Secret Manager** on Google Cloud. Never hard-code it in notebooks. No secrets are committed to this repo.
+- **Secrets**: the W&B API key should come from `wandb login` / an environment variable locally and from **Secret Manager** on Google Cloud. Never hard-code it in notebooks.
 - **IAM least privilege**: separate service accounts for the pipeline (BigQuery Data Editor on the forecast dataset, Storage Object Viewer on the input bucket) and for Cloud Run (BigQuery Data Viewer only).
-- **Data handling**: the inputs are aggregated weekly volumes with no personal data. Keep raw business data in a private bucket/dataset. Clear notebook outputs or use sample data before sharing, because this repo commits notebook outputs and CSVs.
+- **Data handling**: the inputs are aggregated weekly volumes with no personal data. Keep raw business data in a private bucket/dataset. Notebook outputs and CSVs are committed, so clear outputs or swap in sample data before sharing.
 - **Input validation**: the Streamlit uploader only accepts CSV. Before training, check for a `Date` column, numeric target/baseline columns and a weekly frequency, and cap the file size.
 - **Endpoint auth**: put the Cloud Run app behind **Identity-Aware Proxy** rather than allowing unauthenticated access.
 - **Audit logging**: turn on Cloud Audit Logs for BigQuery and Cloud Storage data access, and send app logs to Cloud Logging.
 
 ## 🚀 Path to Production
 
-1. **Package the code**: move the `load_dataframe` / `eval_model` helpers into the missing `forecast` module and pin dependencies (Darts, PyTorch, Prophet) in a container image.
+1. **Package the code**: move the `load_dataframe` / `eval_model` helpers into a `forecast` module and pin dependencies (Darts, PyTorch, Prophet) in a container image.
 2. **Pipeline**: turn the notebook steps into **Vertex AI Pipelines** components, triggered weekly by Cloud Scheduler. Write forecasts and MAE to BigQuery.
 3. **Model selection & evaluation**: backtest each series (`historical_forecasts`) on rolling windows, and only promote a model to the **Vertex AI Model Registry** if it beats the benchmark MAE.
 4. **Serving**: deploy the Streamlit app to **Cloud Run**, reading precomputed forecasts from BigQuery instead of training models inside the request.
